@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>REAPER vs SPIES - 死神スパイ試作</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon">🏮</span>
+        <div>
+          <h1>REAPER vs SPIES</h1>
+          <p class="subtitle">侵入スパイを罠にはめ、全員の魂をランタンに収めて脱出せよ</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-mute" class="btn btn-ghost" title="音声オン/オフ">🔊 音: ON</button>
+        <button id="btn-restart" class="btn btn-primary">↻ リスタート</button>
+      </div>
+    </header>
+
+    <main class="stage-wrap">
+      <section class="canvas-panel">
+        <div class="split-wrapper">
+          <div class="split-screens">
+            <div class="screen-box screen-reaper">
+              <div class="room-banner">
+                <span class="cam-tag cam-reaper">🏮 死神</span>
+                <span id="room-name">大広間 (2-2)</span>
+                <span id="same-room-badge" class="same-room-badge hidden">⚠️ 同室!</span>
+              </div>
+              <div class="canvas-frame">
+                <canvas id="game-canvas" width="532" height="532"></canvas>
+              </div>
+            </div>
+
+            <div class="screen-box screen-spy">
+              <div class="room-banner">
+                <span class="cam-tag cam-spy">🕵️ スパイ</span>
+                <span id="spy-room-name">玄関ホール (2-3)</span>
+                <span id="spy-state-badge" class="spy-state-badge">接近中</span>
+              </div>
+              <div class="canvas-frame">
+                <canvas id="spy-canvas" width="532" height="532"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div id="overlay" class="overlay">
+            <div class="overlay-card" id="overlay-card">
+              <div class="overlay-badge">PROTOTYPE v1</div>
+              <h2 id="overlay-title">REAPER vs SPIES</h2>
+              <p id="overlay-desc">
+                洋館に<strong>1人ずつ潜入してくる3人の人間スパイ</strong>を罠で気絶させ、<br />
+                <strong>ランタンに全員の魂を吸い取って冥界ゲートから脱出</strong>しよう！
+              </p>
+              <div class="rules-grid">
+                <div class="rule-item">
+                  <span class="rule-key">WASD / 矢印</span>
+                  <span>ちょい押しで方向転換 / 長押しで移動＆部屋切替</span>
+                </div>
+                <div class="rule-item">
+                  <span class="rule-key">Space（スパイ優先）</span>
+                  <span>気絶→魂吸収(長押し) / 無防備→奇襲 / それ以外→罠設置</span>
+                </div>
+                <div class="rule-item">
+                  <span class="rule-key">F / Z / 左クリック</span>
+                  <span>死神の鎌を直接振る</span>
+                </div>
+                <div class="rule-item">
+                  <span class="rule-key">Shift</span>
+                  <span>霊体ステップ（短時間加速＆すり抜け）</span>
+                </div>
+              </div>
+              <p class="overlay-tip">
+                💡 右画面で<strong>スパイの動きを監視</strong>しながら罠を仕掛けるか、<br />
+                機密を盗んでいる<strong>無防備なスキに鎌で奇襲</strong>して魂を吸い取りましょう！
+              </p>
+              <button id="btn-start" class="btn btn-start">ミッション開始</button>
+            </div>
+          </div>
+        </div>
+        <div class="controls-strip">ちょい押し: 方向転換 | 長押し: 移動 | Space: 魂吸収・奇襲・脱出・罠設置（スパイ優先） | Shift: ステップ</div>
+        <div id="alert-bar" class="alert-bar">屋敷の奥で気配がする… 罠を仕掛けて迎え撃とう。</div>
+      </section>
+
+      <aside class="hud-panel">
+        <div class="hud-card">
+          <h3>🏮 ランタンの魂</h3>
+          <div id="soul-slots" class="soul-slots"></div>
+          <div id="escape-status" class="status-pill">全スパイの魂を回収せよ</div>
+        </div>
+
+        <div class="hud-card">
+          <h3>🗺️ 洋館見取り図</h3>
+          <canvas id="minimap-canvas" width="216" height="216"></canvas>
+          <div class="map-legend">
+            <span><i class="dot dot-reaper"></i>死神</span>
+            <span><i class="dot dot-trap"></i>罠</span>
+            <span><i class="dot dot-spy"></i>気配/反応</span>
+            <span><i class="dot dot-stun"></i>罠命中!</span>
+          </div>
+        </div>
+
+        <div class="hud-card stats-card">
+          <div class="stat-row">
+            <span>💀 霊力 (HP)</span>
+            <strong id="hp-display">♥♥♥</strong>
+          </div>
+          <div class="stat-row">
+            <span>⚙️ 罠パーツ</span>
+            <strong id="trap-ammo">5 / 6</strong>
+          </div>
+          <div class="stat-row">
+            <span>📁 盗まれた機密</span>
+            <strong id="intel-stolen" class="danger-text">0 / 5</strong>
+          </div>
+          <div class="stat-row">
+            <span>⏱️ 経過時間</span>
+            <strong id="timer-display">00:00</strong>
+          </div>
+        </div>
+
+        <div class="hud-card">
+          <h3>🎯 罠の種類</h3>
+          <ul class="trap-guide">
+            <li><strong>🚪 ドア向き [Space]</strong>: 呪い爆弾（通過で爆発・長時間気絶）</li>
+            <li><strong>🗄️ 機密箱向き [Space]</strong>: びっくり死神箱（調査時に発動）</li>
+            <li><strong>⬛ 足元 [Space]</strong>: 霊鎖トラバサミ（今いるマスに設置）</li>
+          </ul>
+          <p class="small-note">※ 罠パーツは時間回復＋各部屋の📦補給箱で即補充</p>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script defer src="src/config.js"></script>
+  <script defer src="src/audio.js"></script>
+  <script defer src="src/map.js"></script>
+  <script defer src="src/traps.js"></script>
+  <script defer src="src/entities.js"></script>
+  <script defer src="src/renderer.js"></script>
+  <script defer src="src/main.js"></script>
+</body>
+</html>
