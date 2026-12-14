@@ -49,14 +49,23 @@
             </div>
           </div>
 
+          <div id="intro-overlay" class="intro-overlay hidden">
+            <div class="intro-card">
+              <div class="intro-body">
+                <canvas id="intro-map-canvas" width="264" height="264"></canvas>
+                <canvas id="intro-spies-canvas" width="264" height="264"></canvas>
+              </div>
+              <div class="intro-progress">
+                <div id="intro-bar-fill" class="intro-bar-fill"></div>
+              </div>
+            </div>
+          </div>
+
           <div id="overlay" class="overlay">
             <div class="overlay-card" id="overlay-card">
               <div class="overlay-badge">PROTOTYPE v1</div>
               <h2 id="overlay-title">REAPER vs SPIES</h2>
-              <p id="overlay-desc">
-                洋館に<strong>1人ずつ潜入してくる3人の人間スパイ</strong>を罠で気絶させ、<br />
-                <strong>ランタンに全員の魂を吸い取って冥界ゲートから脱出</strong>しよう！
-              </p>
+              <p id="overlay-desc"></p>
               <div class="rules-grid">
                 <div class="rule-item">
                   <span class="rule-key">WASD / 矢印</span>

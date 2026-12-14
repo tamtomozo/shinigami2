@@ -12,6 +12,12 @@ window.Shinigami = window.Shinigami || {};
   const ctx = canvas.getContext("2d");
   const spyCanvas = document.getElementById("spy-canvas");
   const spyCtx = spyCanvas.getContext("2d");
+  const introOverlayEl = document.getElementById("intro-overlay");
+  const introMapCanvas = document.getElementById("intro-map-canvas");
+  const introMapCtx = introMapCanvas.getContext("2d");
+  const introSpiesCanvas = document.getElementById("intro-spies-canvas");
+  const introSpiesCtx = introSpiesCanvas.getContext("2d");
+  const introBarFillEl = document.getElementById("intro-bar-fill");
   const minimapCanvas = document.getElementById("minimap-canvas");
   const minimapCtx = minimapCanvas.getContext("2d");
 
@@ -43,8 +49,10 @@ window.Shinigami = window.Shinigami || {};
     const spies = Entities.createSpies();
 
     const s = {
-      mode: "title", // title | playing | won | lost
+      mode: "title", // title | intro | playing | won | lost
       elapsed: 0,
+      introDuration: 3.0,
+      introTimer: 0,
       rooms,
       reaper,
       spies,
@@ -182,9 +190,17 @@ window.Shinigami = window.Shinigami || {};
   function startNewGame(autoPlay) {
     state = createGameState();
     if (autoPlay) {
-      state.mode = "playing";
+      // まず3秒間のブリーフィング画面（文字なしの全体マップ＋スパイ3人ビジュアル）を出してから開始
+      state.mode = "intro";
+      state.introTimer = state.introDuration;
       overlayEl.classList.add("hidden");
-      state.setAlert("屋敷にスパイが迫っている！ちょい押しで向きを変え、[Space] で罠を仕掛けよう！", "good");
+      Renderer.renderIntroMap(introMapCtx, state);
+      Renderer.renderIntroSpies(introSpiesCtx, state);
+      introBarFillEl.style.width = "100%";
+      introOverlayEl.classList.remove("hidden");
+      Audio.playRoomSlide();
+    } else {
+      introOverlayEl.classList.add("hidden");
     }
     updateHud();
   }
@@ -293,7 +309,16 @@ window.Shinigami = window.Shinigami || {};
     const dt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
 
-    if (state && state.mode === "playing") {
+    if (state && state.mode === "intro") {
+      state.introTimer = Math.max(0, state.introTimer - dt);
+      introBarFillEl.style.width = `${(state.introTimer / state.introDuration) * 100}%`;
+      if (state.introTimer <= 0) {
+        state.mode = "playing";
+        introOverlayEl.classList.add("hidden");
+        Audio.playPlaceTrap();
+        state.setAlert("屋敷にスパイが迫っている！ちょい押しで向きを変え、[Space] で罠を仕掛けよう！", "good");
+      }
+    } else if (state && state.mode === "playing") {
       state.elapsed += dt;
       if (state.shakeTimer > 0) state.shakeTimer = Math.max(0, state.shakeTimer - dt);
 
@@ -337,6 +362,7 @@ window.Shinigami = window.Shinigami || {};
     keys[e.code] = true;
 
     if (!state || state.mode !== "playing") {
+      if (state && state.mode === "intro") return;
       if (e.code === "Enter" || e.code === "Space") {
         startNewGame(true);
       }

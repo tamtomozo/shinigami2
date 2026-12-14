@@ -821,22 +821,179 @@ window.Shinigami.Renderer = (function () {
       }
     }
 
-    // 監視カメラ風の軽いフレーム＆RECドット
-    ctx.strokeStyle = "rgba(255, 92, 119, 0.35)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(10, 10, C.CANVAS_W - 20, C.CANVAS_H - 20);
-    if (Math.floor(state.elapsed * 2) % 2 === 0 || state.mode !== "playing") {
-      ctx.fillStyle = "#ff5c77";
+    ctx.restore();
+  }
+
+  function renderIntroMap(ctx, state) {
+    const w = ctx.canvas.width;
+    const h = ctx.canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const pad = 16;
+    const gap = 12;
+    const cellW = (w - pad * 2 - gap * 2) / 3;
+    const cellH = (h - pad * 2 - gap * 2) / 3;
+
+    // 通路コネクタ
+    ctx.strokeStyle = "#485482";
+    ctx.lineWidth = 6;
+    for (let ry = 0; ry < 3; ry++) {
+      for (let rx = 0; rx < 3; rx++) {
+        const cx = pad + rx * (cellW + gap) + cellW / 2;
+        const cy = pad + ry * (cellH + gap) + cellH / 2;
+        if (rx < 2) {
+          ctx.beginPath();
+          ctx.moveTo(cx + cellW / 2, cy);
+          ctx.lineTo(cx + cellW / 2 + gap, cy);
+          ctx.stroke();
+        }
+        if (ry < 2) {
+          ctx.beginPath();
+          ctx.moveTo(cx, cy + cellH / 2);
+          ctx.lineTo(cx, cy + cellH / 2 + gap);
+          ctx.stroke();
+        }
+      }
+    }
+
+    for (let ry = 0; ry < 3; ry++) {
+      for (let rx = 0; rx < 3; rx++) {
+        const x = pad + rx * (cellW + gap);
+        const y = pad + ry * (cellH + gap);
+        const cx = x + cellW / 2;
+        const cy = y + cellH / 2;
+        const room = state.rooms[ry][rx];
+        const isReaperStart = rx === 1 && ry === 1;
+        const isSpyEntry = rx === 1 && ry === 2;
+
+        ctx.fillStyle = isReaperStart ? "#1d2d47" : isSpyEntry ? "#361e2a" : "#171c2e";
+        ctx.fillRect(x, y, cellW, cellH);
+
+        ctx.strokeStyle = isReaperStart ? "#5ce1e6" : isSpyEntry ? "#ff5c77" : "#38436b";
+        ctx.lineWidth = isReaperStart || isSpyEntry ? 2.5 : 1.5;
+        ctx.strokeRect(x, y, cellW, cellH);
+
+        // 文字を使わずアイコン図形のみで各部屋の役割を表現
+        const remainIntel = room.intels.filter((i) => !i.stolen).length;
+        if (isReaperStart) {
+          // 脱出魔法陣リング＋死神ランタン光
+          ctx.strokeStyle = "rgba(155, 135, 255, 0.7)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = "#5ce1e6";
+          ctx.beginPath();
+          ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (isSpyEntry) {
+          // スパイ侵入口（赤の上向き矢印）
+          ctx.fillStyle = "#ff5c77";
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - 12);
+          ctx.lineTo(cx + 11, cy + 4);
+          ctx.lineTo(cx + 4, cy + 4);
+          ctx.lineTo(cx + 4, cy + 13);
+          ctx.lineTo(cx - 4, cy + 13);
+          ctx.lineTo(cx - 4, cy + 4);
+          ctx.lineTo(cx - 11, cy + 4);
+          ctx.closePath();
+          ctx.fill();
+        } else if (remainIntel > 0) {
+          // 機密の数を金色ブロックで表示
+          const bw = 12;
+          const bh = 14;
+          const bgap = 6;
+          const totalW = remainIntel * bw + (remainIntel - 1) * bgap;
+          const startX = cx - totalW / 2;
+          for (let i = 0; i < remainIntel; i++) {
+            const bx = startX + i * (bw + bgap);
+            ctx.fillStyle = "#f7c948";
+            ctx.fillRect(bx, cy - bh / 2, bw, bh);
+            ctx.fillStyle = "#2b220a";
+            ctx.fillRect(bx + 3, cy - 2, bw - 6, 3);
+          }
+        }
+      }
+    }
+  }
+
+  function renderIntroSpies(ctx, state) {
+    const w = ctx.canvas.width;
+    const h = ctx.canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // 3人のスパイを文字なしで横並びビジュアル描画
+    const spies = state.spies || [];
+    const count = spies.length || 3;
+    const spacing = w / (count + 0.4);
+    const startX = (w - spacing * (count - 1)) / 2;
+    const centerY = h * 0.52;
+
+    for (let i = 0; i < count; i++) {
+      const spy = spies[i];
+      const cx = startX + i * spacing;
+      const cy = centerY;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // 足元スポットライト
+      const grad = ctx.createRadialGradient(0, 26, 4, 0, 26, 34);
+      grad.addColorStop(0, "rgba(255,255,255,0.14)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(26, 26, 5, 0, Math.PI * 2);
+      ctx.ellipse(0, 26, 32, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 影
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      ctx.beginPath();
+      ctx.ellipse(0, 26, 18, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // スパイ本体（1.5倍スケール）
+      ctx.scale(1.55, 1.55);
+
+      // トレンチコート
+      ctx.fillStyle = spy.color;
+      ctx.beginPath();
+      ctx.roundRect(-10, -4, 20, 18, 5);
+      ctx.fill();
+
+      // 顔
+      ctx.fillStyle = "#ffe0bd";
+      ctx.beginPath();
+      ctx.arc(0, -8, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // サングラス
+      ctx.fillStyle = "#11131a";
+      ctx.fillRect(-6, -10, 12, 4);
+
+      // つば広帽子
+      ctx.fillStyle = spy.hatColor;
+      ctx.beginPath();
+      ctx.ellipse(0, -14, 13, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-7, -21, 14, 8);
+
+      ctx.restore();
+
+      // 頭上に青い魂スロットリング（3つのターゲットを視覚的に示す）
+      ctx.strokeStyle = "rgba(92, 225, 230, 0.7)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 58, 10, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(92, 225, 230, 0.25)";
+      ctx.beginPath();
+      ctx.arc(cx, cy - 58, 6, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.font = "bold 11px monospace";
-    ctx.textAlign = "left";
-    ctx.fillStyle = "rgba(255, 220, 226, 0.85)";
-    ctx.fillText("SPY CAM LIVE", 37, 30);
-
-    ctx.restore();
   }
 
   function renderMinimap(ctx, state) {
@@ -964,6 +1121,8 @@ window.Shinigami.Renderer = (function () {
   return {
     renderMain,
     renderSpyView,
+    renderIntroMap,
+    renderIntroSpies,
     renderMinimap,
   };
 })();
