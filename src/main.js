@@ -38,18 +38,44 @@ window.Shinigami = window.Shinigami || {};
   const btnStart = document.getElementById("btn-start");
   const btnRestart = document.getElementById("btn-restart");
   const btnMute = document.getElementById("btn-mute");
+  const roleInputs = Array.from(document.querySelectorAll('input[name="player-side"]'));
+  const roleControlsHintEl = document.getElementById("role-controls-hint");
+  const reaperScreenEl = document.querySelector(".screen-reaper");
+  const spyScreenEl = document.querySelector(".screen-spy");
+
+  const ROLE_HINTS = {
+    reaper: "WASD/矢印: 移動 ・ Space: 魂吸収/奇襲/罠 ・ F/左クリック: 鎌(盗み中のみ) ・ Shift: 霊体ステップ",
+    spy: "WASD/矢印: 移動 ・ Space: 機密奪取(中断不可)/罠解除 ・ F/右画面クリック: 聖水 ・ Shift: 回避ステップ",
+  };
 
   const keys = {};
+  let selectedSide = "reaper";
   let state = null;
   let lastTime = 0;
 
-  function createGameState() {
+  function applySelectedSideUI(side) {
+    selectedSide = side === "spy" ? "spy" : "reaper";
+    roleInputs.forEach((input) => {
+      input.checked = input.value === selectedSide;
+    });
+    if (roleControlsHintEl) {
+      roleControlsHintEl.textContent = ROLE_HINTS[selectedSide];
+    }
+    btnStart.classList.toggle("spy-mode", selectedSide === "spy");
+    introBarFillEl.classList.toggle("spy-mode", selectedSide === "spy");
+    if (reaperScreenEl) reaperScreenEl.classList.toggle("is-player", selectedSide === "reaper");
+    if (spyScreenEl) spyScreenEl.classList.toggle("is-player", selectedSide === "spy");
+  }
+
+  function createGameState(playerSide) {
+    const side = playerSide === "spy" ? "spy" : "reaper";
     const rooms = MapUtil.createWorld();
     const reaper = Entities.createReaper();
-    const spies = Entities.createSpies();
+    const spies = Entities.createSpies(side);
 
     const s = {
       mode: "title", // title | intro | playing | won | lost
+      playerSide: side,
       elapsed: 0,
       introDuration: 3.0,
       introTimer: 0,
@@ -152,7 +178,9 @@ window.Shinigami = window.Shinigami || {};
           toRy,
           elapsed: 0,
         };
-        Audio.playRoomSlide();
+        if (s.playerSide !== "spy") {
+          Audio.playRoomSlide();
+        }
       },
       startSpyTransition(dir, fromRx, fromRy, toRx, toRy) {
         s.spyTransition = {
@@ -164,21 +192,23 @@ window.Shinigami = window.Shinigami || {};
           elapsed: 0,
         };
       },
-      finishGame(won, reason) {
+      finishGame(winner, reason) {
         if (s.mode !== "playing") return;
-        s.mode = won ? "won" : "lost";
-        if (won) Audio.playVictory();
+        const playerWon = winner === s.playerSide;
+        s.mode = playerWon ? "won" : "lost";
+        if (playerWon) Audio.playVictory();
         else Audio.playDefeat();
 
         const mins = String(Math.floor(s.elapsed / 60)).padStart(2, "0");
         const secs = String(Math.floor(s.elapsed % 60)).padStart(2, "0");
         const captured = s.spies.filter((sp) => sp.state === "captured").length;
+        const sideLabel = s.playerSide === "spy" ? "🕵️ スパイサイド" : "🏮 死神サイド";
 
-        overlayTitleEl.textContent = won ? "MISSION COMPLETE!!" : "MISSION FAILED...";
-        overlayTitleEl.style.color = won ? "#5ce1e6" : "#ff5c77";
+        overlayTitleEl.textContent = playerWon ? "MISSION COMPLETE!!" : "MISSION FAILED...";
+        overlayTitleEl.style.color = playerWon ? "#5ce1e6" : "#ff5c77";
         overlayDescEl.innerHTML =
           reason +
-          `<br /><br /><strong>タイム:</strong> ${mins}:${secs} &nbsp;|&nbsp; <strong>捕獲魂:</strong> ${captured}/${s.spies.length} &nbsp;|&nbsp; <strong>罠命中:</strong> ${s.stats.trapsHit}回 &nbsp;|&nbsp; <strong>奇襲:</strong> ${s.stats.ambushHits}回`;
+          `<br /><br /><strong>陣営:</strong> ${sideLabel} &nbsp;|&nbsp; <strong>タイム:</strong> ${mins}:${secs}<br /><strong>捕獲魂:</strong> ${captured}/${s.spies.length} &nbsp;|&nbsp; <strong>機密奪取:</strong> ${s.intelStolen}/${C.INTEL_LOSS_LIMIT} &nbsp;|&nbsp; <strong>罠命中:</strong> ${s.stats.trapsHit}回`;
         btnStart.textContent = "もう一度プレイ";
         overlayEl.classList.remove("hidden");
       },
@@ -188,7 +218,8 @@ window.Shinigami = window.Shinigami || {};
   }
 
   function startNewGame(autoPlay) {
-    state = createGameState();
+    state = createGameState(selectedSide);
+    applySelectedSideUI(selectedSide);
     if (autoPlay) {
       // まず3秒間のブリーフィング画面（文字なしの全体マップ＋スパイ3人ビジュアル）を出してから開始
       state.mode = "intro";
@@ -246,7 +277,7 @@ window.Shinigami = window.Shinigami || {};
         badgeText = "🔓 無防備(盗み中!)";
         badgeCls += " investigating";
       } else if (activeSpy.state === "disarming") {
-        badgeText = "🔓 無防備(解除中!)";
+        badgeText = "🔧 罠解除中";
         badgeCls += " investigating";
       }
       spyStateBadgeEl.textContent = badgeText;
@@ -316,7 +347,11 @@ window.Shinigami = window.Shinigami || {};
         state.mode = "playing";
         introOverlayEl.classList.add("hidden");
         Audio.playPlaceTrap();
-        state.setAlert("屋敷にスパイが迫っている！ちょい押しで向きを変え、[Space] で罠を仕掛けよう！", "good");
+        if (state.playerSide === "spy") {
+          state.setAlert("🕵️ 屋敷へ潜入開始！死神と罠を避けて機密を5つ奪取しよう！", "good");
+        } else {
+          state.setAlert("屋敷にスパイが迫っている！ちょい押しで向きを変え、[Space] で罠を仕掛けよう！", "good");
+        }
       }
     } else if (state && state.mode === "playing") {
       state.elapsed += dt;
@@ -338,8 +373,8 @@ window.Shinigami = window.Shinigami || {};
         }
       }
 
-      // スパイたちは別室でも常にリアルタイム行動！
-      Entities.updateSpies(state, dt);
+      // スパイたちは別室でも常にリアルタイム行動（スパイ選択時はプレイヤー操作）
+      Entities.updateSpies(state, dt, keys);
       updateParticles(dt);
       updateHud();
     }
@@ -363,28 +398,54 @@ window.Shinigami = window.Shinigami || {};
 
     if (!state || state.mode !== "playing") {
       if (state && state.mode === "intro") return;
-      if (e.code === "Enter" || e.code === "Space") {
-        startNewGame(true);
+      if (!wasDown) {
+        if (e.code === "ArrowLeft" || e.code === "KeyA") {
+          applySelectedSideUI("reaper");
+          if (state) state.playerSide = "reaper";
+          return;
+        }
+        if (e.code === "ArrowRight" || e.code === "KeyD") {
+          applySelectedSideUI("spy");
+          if (state) state.playerSide = "spy";
+          return;
+        }
+        if (e.code === "Enter" || e.code === "Space") {
+          startNewGame(true);
+        }
       }
       return;
     }
 
     if (!wasDown) {
-      if (e.code === "KeyE" || e.code === "KeyX" || e.code === "KeyJ") {
-        Traps.placeTrap(state);
-      } else if (e.code === "KeyF" || e.code === "KeyZ" || e.code === "KeyK") {
-        Entities.triggerSlash(state);
-      } else if (e.code === "Space") {
-        // スパイへのアクション（魂吸収・無防備奇襲）および脱出を優先し、該当がなければ罠を設置
-        const action = Entities.getSpacePriorityAction(state);
-        if (action === "ambush") {
-          Entities.triggerSlash(state);
-        } else if (action === "trap") {
-          Traps.placeTrap(state);
+      if (state.playerSide === "spy") {
+        if (e.code === "KeyF" || e.code === "KeyZ" || e.code === "KeyK") {
+          Entities.triggerSpyHolyWater(state);
+        } else if (e.code === "Space") {
+          const action = Entities.getSpySpacePriorityAction(state);
+          if (action === "holywater") {
+            Entities.triggerSpyHolyWater(state);
+          }
+          // "investigate" と "disarm" は長押し処理として updatePlayerSpy 側で実行
+        } else if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+          Entities.triggerSpyDash(state);
         }
-        // "absorb" と "escape" は長押し／押下中処理として updateReaper 側で実行
-      } else if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
-        Entities.triggerDash(state);
+      } else {
+        if (e.code === "KeyE" || e.code === "KeyX" || e.code === "KeyJ") {
+          Traps.placeTrap(state);
+        } else if (e.code === "KeyF" || e.code === "KeyZ" || e.code === "KeyK") {
+          Entities.triggerSlash(state);
+        } else if (e.code === "Space") {
+          // スパイへのアクション（魂吸収・無防備奇襲）および脱出を優先し、該当がなければ罠を設置
+          const action = Entities.getSpacePriorityAction(state);
+          if (action === "ambush") {
+            Entities.triggerSlash(state);
+          } else if (action === "trap") {
+            Traps.placeTrap(state);
+          }
+          // "absorb" と "escape" は長押し／押下中処理として updateReaper 側で実行
+        } else if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+          Entities.triggerDash(state);
+        }
       }
     }
   });
@@ -394,9 +455,26 @@ window.Shinigami = window.Shinigami || {};
   });
 
   canvas.addEventListener("mousedown", (e) => {
-    if (e.button === 0 && state && state.mode === "playing") {
+    if (e.button === 0 && state && state.mode === "playing" && state.playerSide === "reaper") {
       Entities.triggerSlash(state);
     }
+  });
+
+  spyCanvas.addEventListener("mousedown", (e) => {
+    if (e.button === 0 && state && state.mode === "playing" && state.playerSide === "spy") {
+      Entities.triggerSpyHolyWater(state);
+    }
+  });
+
+  roleInputs.forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.checked) {
+        applySelectedSideUI(input.value);
+        if (state && state.mode !== "playing" && state.mode !== "intro") {
+          state.playerSide = selectedSide;
+        }
+      }
+    });
   });
 
   btnStart.addEventListener("click", () => startNewGame(true));
@@ -407,6 +485,7 @@ window.Shinigami = window.Shinigami || {};
     btnMute.textContent = next ? "🔇 音: OFF" : "🔊 音: ON";
   });
 
+  applySelectedSideUI("reaper");
   startNewGame(false);
   requestAnimationFrame(tick);
 })();

@@ -96,10 +96,7 @@ window.Shinigami.Audio = (function () {
       tone(620, 0.08, "square", 0.06, 420, 0.05);
     },
     playTrapHit(type) {
-      if (type === "door") {
-        noise(0.32, 0.18);
-        tone(140, 0.28, "sawtooth", 0.12, 42);
-      } else if (type === "furniture") {
+      if (type === "furniture") {
         tone(220, 0.1, "sawtooth", 0.1, 780);
         tone(780, 0.16, "square", 0.09, 260, 0.09);
       } else {

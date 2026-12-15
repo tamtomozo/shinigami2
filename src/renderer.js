@@ -5,6 +5,8 @@ window.Shinigami.Renderer = (function () {
   const T = C.TILES;
   const MapUtil = window.Shinigami.Map;
   const Traps = window.Shinigami.Traps;
+  const CHAR_SCALE = 2.0;
+  const CHAR_OFFSET_Y = -3;
 
   function drawRoomLayer(ctx, state, room, offsetX, offsetY, options) {
     const opts = options || {};
@@ -98,35 +100,108 @@ window.Shinigami.Renderer = (function () {
       drawSupplyBox(ctx, sup);
     }
 
-    // 罠描画
+    // 罠描画（スパイプレイ時は原則不可視。AGENT GOLDのみ近距離の床罠を検知可能）
     const roomTraps = state.traps.filter((t) => t.rx === room.rx && t.ry === room.ry && t.armed);
+    const activeSpy = getActiveSpy(state);
     for (const trap of roomTraps) {
+      if (state.playerSide === "spy") {
+        if (
+          trap.type === "floor" &&
+          activeSpy &&
+          activeSpy.canDisarmFloor &&
+          activeSpy.rx === room.rx &&
+          activeSpy.ry === room.ry
+        ) {
+          const d = Math.hypot(activeSpy.x - trap.x, activeSpy.y - trap.y);
+          if (d <= C.SPY_GOLD_DETECT_RANGE) {
+            ctx.save();
+            ctx.globalAlpha = 0.6 + 0.3 * Math.sin(state.elapsed * 8);
+            drawTrap(ctx, trap, state.elapsed);
+            ctx.restore();
+            if (d <= C.SPY_DISARM_RANGE && activeSpy.state !== "stunned") {
+              ctx.save();
+              ctx.font = "bold 11px sans-serif";
+              ctx.textAlign = "center";
+              ctx.fillStyle = "#ffe066";
+              ctx.fillText("[Space長押し] 罠解除", trap.x, trap.y - 20);
+              ctx.restore();
+            }
+            if (activeSpy.state === "disarming" && activeSpy.disarmTarget === trap) {
+              const ratio = 1 - Math.max(0, activeSpy.disarmTimer / C.SPY_DISARM_TIME);
+              ctx.fillStyle = "rgba(0,0,0,0.75)";
+              ctx.fillRect(trap.x - 20, trap.y + 18, 40, 5);
+              ctx.fillStyle = "#ffd966";
+              ctx.fillRect(trap.x - 19, trap.y + 19, 38 * ratio, 3);
+            }
+          }
+        }
+        continue;
+      }
       drawTrap(ctx, trap, state.elapsed);
     }
 
-    // スパイ描画
+    // スパイ操作中、盗める機密キャビネットに操作プロンプトを表示
+    if (
+      state.playerSide === "spy" &&
+      activeSpy &&
+      activeSpy.rx === room.rx &&
+      activeSpy.ry === room.ry &&
+      activeSpy.state !== "stunned" &&
+      activeSpy.state !== "combat" &&
+      window.Shinigami.Entities &&
+      window.Shinigami.Entities.findNearestIntelForSpy
+    ) {
+      const nearIntel = window.Shinigami.Entities.findNearestIntelForSpy(room, activeSpy);
+      if (nearIntel && !nearIntel.stolen) {
+        ctx.save();
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ffe89e";
+        const label =
+          activeSpy.state === "investigating" && activeSpy.targetIntel === nearIntel
+            ? "🔓 奪取中… (中断不可)"
+            : "[Space] 機密を盗む";
+        ctx.fillText(label, nearIntel.x, nearIntel.y - C.TILE_SIZE * 0.5 - 10);
+        ctx.restore();
+      }
+    }
+
+    // キャラクター描画（マスからはみ出るサイズのため、奥→手前のY座標順で描画）
     const roomSpies = state.spies.filter(
       (s) => s.rx === room.rx && s.ry === room.ry && s.state !== "waiting"
     );
-    for (const spy of roomSpies) {
-      if (focusSpyId && spy.id === focusSpyId && spy.state !== "captured") {
-        // スパイ監視カメラのターゲット枠
-        ctx.save();
-        ctx.strokeStyle = spy.state === "stunned" ? "rgba(247, 201, 72, 0.85)" : "rgba(255, 92, 119, 0.65)";
-        ctx.lineWidth = 2;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.arc(spy.x, spy.y, 26, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-      drawSpy(ctx, spy, state);
-    }
-
-    // 死神描画（その部屋にいる場合）
+    const drawList = roomSpies.map((spy) => ({
+      y: spy.y,
+      kind: "spy",
+      spy,
+    }));
     if (allowReaper && state.reaper.rx === room.rx && state.reaper.ry === room.ry) {
-      drawReaper(ctx, state);
+      drawList.push({
+        y: state.reaper.y,
+        kind: "reaper",
+      });
+    }
+    drawList.sort((a, b) => a.y - b.y);
+
+    for (const item of drawList) {
+      if (item.kind === "spy") {
+        const spy = item.spy;
+        if (focusSpyId && spy.id === focusSpyId && spy.state !== "captured") {
+          // スパイ監視カメラのターゲット枠
+          ctx.save();
+          ctx.strokeStyle = spy.state === "stunned" ? "rgba(247, 201, 72, 0.85)" : "rgba(255, 92, 119, 0.65)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.arc(spy.x, spy.y - 2, 38, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+        drawSpy(ctx, spy, state);
+      } else {
+        drawReaper(ctx, state);
+      }
     }
 
     // パーティクル
@@ -260,7 +335,7 @@ window.Shinigami.Renderer = (function () {
     ctx.fillText("⚙", x + ts / 2, y + ts / 2 + 5);
 
     if (!ready) {
-      const ratio = 1 - sup.cooldown / 18;
+      const ratio = 1 - sup.cooldown / C.SUPPLY_COOLDOWN;
       ctx.fillStyle = "rgba(247,201,72,0.5)";
       ctx.fillRect(x + 8, y + ts - 6, (ts - 16) * ratio, 3);
     }
@@ -292,21 +367,6 @@ window.Shinigami.Renderer = (function () {
       ctx.lineTo(3, -3);
       ctx.lineTo(8, 4);
       ctx.stroke();
-    } else if (trap.type === "door") {
-      // ドア爆弾罠
-      ctx.fillStyle = "#1e1f29";
-      ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#ff6b6b";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // 導火線スパーク
-      ctx.fillStyle = pulse > 0.5 ? "#ffe066" : "#ff5c77";
-      ctx.beginPath();
-      ctx.arc(7, -9, 3.5 + pulse * 1.5, 0, Math.PI * 2);
-      ctx.fill();
     } else if (trap.type === "furniture") {
       // びっくり死神箱（機密箱の上の呪符マーク）
       ctx.strokeStyle = "#f7c948";
@@ -349,6 +409,8 @@ window.Shinigami.Renderer = (function () {
 
     // 捕獲済みの抜け殻
     if (spy.state === "captured") {
+      ctx.save();
+      ctx.scale(CHAR_SCALE, CHAR_SCALE);
       ctx.globalAlpha = 0.45;
       ctx.fillStyle = "#3a4052";
       ctx.beginPath();
@@ -360,6 +422,7 @@ window.Shinigami.Renderer = (function () {
       ctx.ellipse(8, -2, 9, 4, 0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+      ctx.restore();
       return;
     }
 
@@ -368,24 +431,27 @@ window.Shinigami.Renderer = (function () {
       const ang = Math.atan2(spy.dirY, spy.dirX);
       ctx.save();
       ctx.rotate(ang);
-      const ratio = 1 - Math.max(0, spy.attackWindup / 0.62);
+      const maxWindup = state.playerSide === "spy" ? C.SPY_HOLY_WATER_WINDUP : 0.78;
+      const ratio = 1 - Math.max(0, spy.attackWindup / maxWindup);
       ctx.fillStyle = `rgba(255, 235, 130, ${0.18 + ratio * 0.35})`;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, 152, -0.42, 0.42);
+      ctx.arc(0, 0, state.playerSide === "spy" ? C.SPY_HOLY_WATER_RANGE : 132, -0.42, 0.42);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
 
-    // 影
-    ctx.fillStyle = "rgba(0,0,0,0.42)";
-    ctx.beginPath();
-    ctx.ellipse(0, 12, 13, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
     if (spy.state === "stunned") {
-      // ひっくり返り本体
+      // 影＆ひっくり返り本体（拡大描画）
+      ctx.save();
+      ctx.translate(0, CHAR_OFFSET_Y * 0.5);
+      ctx.scale(CHAR_SCALE, CHAR_SCALE);
+      ctx.fillStyle = "rgba(0,0,0,0.42)";
+      ctx.beginPath();
+      ctx.ellipse(0, 12, 13, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.save();
       ctx.rotate(Math.PI * 0.46);
       ctx.fillStyle = spy.color;
@@ -397,51 +463,67 @@ window.Shinigami.Renderer = (function () {
       ctx.arc(0, -10, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+      ctx.restore();
 
       // 頭上に回る星
       for (let i = 0; i < 3; i++) {
         const a = state.elapsed * 5 + (i * Math.PI * 2) / 3;
-        const sx = Math.cos(a) * 16;
-        const sy = -20 + Math.sin(a) * 6;
+        const sx = Math.cos(a) * 25;
+        const sy = -30 + Math.sin(a) * 8;
         ctx.fillStyle = "#ffe066";
-        ctx.font = "11px sans-serif";
+        ctx.font = "13px sans-serif";
         ctx.textAlign = "center";
         ctx.fillText("★", sx, sy);
       }
 
       // 浮き上がる青い魂（人魂）
-      const floatY = -28 - Math.sin(state.elapsed * 5) * 4;
-      const grad = ctx.createRadialGradient(0, floatY, 2, 0, floatY, 16);
+      const floatY = -42 - Math.sin(state.elapsed * 5) * 4;
+      const grad = ctx.createRadialGradient(0, floatY, 2, 0, floatY, 19);
       grad.addColorStop(0, "rgba(180, 252, 255, 0.95)");
       grad.addColorStop(0.5, "rgba(92, 225, 230, 0.7)");
       grad.addColorStop(1, "rgba(92, 225, 230, 0)");
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(0, floatY, 16, 0, Math.PI * 2);
+      ctx.arc(0, floatY, 19, 0, Math.PI * 2);
       ctx.fill();
 
       // 残り気絶時間バー
       const ratio = Math.max(0, spy.stunTimer / spy.stunMax);
       ctx.fillStyle = "rgba(0,0,0,0.75)";
-      ctx.fillRect(-18, 18, 36, 5);
+      ctx.fillRect(-22, 30, 44, 5);
       ctx.fillStyle = "#f7c948";
-      ctx.fillRect(-17, 19, 34 * ratio, 3);
+      ctx.fillRect(-21, 31, 42 * ratio, 3);
 
-      // 死神が近ければ魂吸収プロンプト
+      // 死神が近ければ魂吸収プロンプト（死神プレイ時のみ）
       const r = state.reaper;
-      if (r.rx === spy.rx && r.ry === spy.ry && Math.hypot(r.x - spy.x, r.y - spy.y) <= C.SOUL_ABSORB_RANGE) {
+      if (
+        state.playerSide !== "spy" &&
+        r.rx === spy.rx &&
+        r.ry === spy.ry &&
+        Math.hypot(r.x - spy.x, r.y - spy.y) <= C.SOUL_ABSORB_RANGE
+      ) {
         ctx.font = "bold 11px sans-serif";
         ctx.textAlign = "center";
         ctx.fillStyle = "#9bf7ff";
-        ctx.fillText("[Space長押し] 魂を吸う", 0, -45);
+        ctx.fillText("[Space長押し] 魂を吸う", 0, -62);
       }
 
       ctx.restore();
       return;
     }
 
-    // 通常歩行スパイ（トレンチコート＋フェドーラ帽）
+    // 通常歩行スパイ（トレンチコート＋フェドーラ帽を拡大描画）
     const bob = Math.sin(spy.animPhase) * 2;
+    ctx.save();
+    ctx.translate(0, CHAR_OFFSET_Y);
+    ctx.scale(CHAR_SCALE, CHAR_SCALE);
+
+    // 影
+    ctx.fillStyle = "rgba(0,0,0,0.42)";
+    ctx.beginPath();
+    ctx.ellipse(0, 12, 13, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.fillStyle = spy.color;
     ctx.beginPath();
     ctx.roundRect(-10, -4 + bob, 20, 18, 5);
@@ -463,20 +545,22 @@ window.Shinigami.Renderer = (function () {
     ctx.ellipse(0, -14 + bob, 13, 4, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillRect(-7, -21 + bob, 14, 8);
+    ctx.restore();
 
     // 状態ラベル
-    if (spy.state === "investigating" || spy.state === "disarming") {
+    if (spy.state === "investigating") {
       const blink = 0.6 + 0.4 * Math.sin(state.elapsed * 10);
       ctx.save();
       ctx.strokeStyle = `rgba(92, 225, 230, ${blink})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.arc(0, -2, 36, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
       const r = state.reaper;
       const inAmbushRange =
+        state.playerSide !== "spy" &&
         r.rx === spy.rx &&
         r.ry === spy.ry &&
         Math.hypot(r.x - spy.x, r.y - spy.y) <= C.SLASH_RANGE + spy.radius;
@@ -485,20 +569,53 @@ window.Shinigami.Renderer = (function () {
       ctx.textAlign = "center";
       if (inAmbushRange) {
         ctx.fillStyle = "#8cf8ff";
-        ctx.fillText("⚔️ [Space] 奇襲!", 0, -30);
+        ctx.fillText("⚔️ [Space] 奇襲!", 0, -52);
       } else {
         ctx.fillStyle = "#ffb86c";
-        ctx.fillText(
-          spy.state === "investigating" ? "🔓 無防備 (盗み中!)" : "🔓 無防備 (解除中!)",
-          0,
-          -28
-        );
+        ctx.fillText("🔓 無防備 (盗み中!)", 0, -50);
       }
+    } else if (spy.state === "disarming") {
+      ctx.font = "bold 11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#ffd966";
+      ctx.fillText("🔧 罠解除中…", 0, -50);
     } else if (spy.state === "combat") {
       ctx.font = "bold 12px sans-serif";
       ctx.textAlign = "center";
       ctx.fillStyle = "#ff5c77";
-      ctx.fillText("⚡ 聖水!", 0, -27);
+      ctx.fillText("⚡ 聖水!", 0, -50);
+    }
+
+    // スパイプレイヤー操作時の向きインジケーター＆クールダウンバー
+    if (state.playerSide === "spy" && spy.state !== "stunned" && spy.state !== "captured") {
+      const fx = Math.abs(spy.dirX) >= Math.abs(spy.dirY) ? (spy.dirX >= 0 ? 1 : -1) : 0;
+      const fy = Math.abs(spy.dirX) >= Math.abs(spy.dirY) ? 0 : (spy.dirY >= 0 ? 1 : -1);
+      const fAng = Math.atan2(fy, fx);
+      ctx.save();
+      ctx.rotate(fAng);
+      ctx.fillStyle = "rgba(255, 224, 102, 0.88)";
+      ctx.beginPath();
+      ctx.moveTo(38, 0);
+      ctx.lineTo(30, -5);
+      ctx.lineTo(30, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      if (spy.dashCooldown > 0) {
+        const ratio = 1 - spy.dashCooldown / C.SPY_DASH_COOLDOWN;
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.fillRect(-18, 30, 36, 3.5);
+        ctx.fillStyle = "#ff8ea2";
+        ctx.fillRect(-18, 30, 36 * ratio, 3.5);
+      }
+      if (spy.attackCooldown > 0) {
+        const ratio = 1 - spy.attackCooldown / C.SPY_HOLY_WATER_COOLDOWN;
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.fillRect(-18, 35, 36, 3.5);
+        ctx.fillStyle = "#ffe066";
+        ctx.fillRect(-18, 35, 36 * ratio, 3.5);
+      }
     }
 
     ctx.restore();
@@ -507,6 +624,7 @@ window.Shinigami.Renderer = (function () {
   function drawReaper(ctx, state) {
     const r = state.reaper;
     const capturedCount = state.spies.filter((s) => s.state === "captured").length;
+    const lanternSide = r.dirX >= 0 ? 12 : -12;
 
     // 魂吸収ビーム
     if (r.absorbingSpyId) {
@@ -516,12 +634,12 @@ window.Shinigami.Renderer = (function () {
         ctx.strokeStyle = "rgba(92, 225, 230, 0.85)";
         ctx.lineWidth = 4 + Math.sin(state.elapsed * 20) * 1.5;
         ctx.beginPath();
-        ctx.moveTo(target.x, target.y - 24);
+        ctx.moveTo(target.x, target.y - 38);
         ctx.quadraticCurveTo(
           (target.x + r.x) / 2,
-          (target.y + r.y) / 2 - 36,
-          r.x + 12,
-          r.y - 4
+          (target.y + r.y) / 2 - 48,
+          r.x + lanternSide * CHAR_SCALE,
+          r.y + CHAR_OFFSET_Y
         );
         ctx.stroke();
 
@@ -529,13 +647,13 @@ window.Shinigami.Renderer = (function () {
         ctx.beginPath();
         ctx.strokeStyle = "rgba(0,0,0,0.6)";
         ctx.lineWidth = 6;
-        ctx.arc(target.x, target.y - 28, 22, 0, Math.PI * 2);
+        ctx.arc(target.x, target.y - 42, 24, 0, Math.PI * 2);
         ctx.stroke();
 
         ctx.beginPath();
         ctx.strokeStyle = "#5ce1e6";
         ctx.lineWidth = 4;
-        ctx.arc(target.x, target.y - 28, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * r.absorbProgress);
+        ctx.arc(target.x, target.y - 42, 24, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * r.absorbProgress);
         ctx.stroke();
         ctx.restore();
       }
@@ -554,32 +672,32 @@ window.Shinigami.Renderer = (function () {
       ctx.save();
       ctx.globalAlpha = Math.min(1, ratio * 1.4);
       ctx.strokeStyle = "#b47cff";
-      ctx.lineWidth = 14 * ratio + 3;
+      ctx.lineWidth = 16 * ratio + 4;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.arc(0, 0, C.SLASH_RANGE * 0.68, startA, endA);
+      ctx.arc(0, 0, C.SLASH_RANGE * 0.72, startA, endA);
       ctx.stroke();
 
       ctx.strokeStyle = "#8cf8ff";
-      ctx.lineWidth = 6 * ratio + 1.5;
+      ctx.lineWidth = 7 * ratio + 2;
       ctx.beginPath();
-      ctx.arc(0, 0, C.SLASH_RANGE * 0.72, startA, endA);
+      ctx.arc(0, 0, C.SLASH_RANGE * 0.76, startA, endA);
       ctx.stroke();
       ctx.restore();
     }
 
     // ランタンの光彩（魂が増えるほど大きく輝く）
-    const glowRadius = 56 + capturedCount * 22;
-    const lanternX = r.dirX >= 0 ? 12 : -12;
-    const lanternY = 0;
-    const grad = ctx.createRadialGradient(lanternX, lanternY, 4, lanternX, lanternY, glowRadius);
+    const glowRadius = 68 + capturedCount * 22;
+    const lanternWorldX = lanternSide * CHAR_SCALE;
+    const lanternWorldY = CHAR_OFFSET_Y;
+    const grad = ctx.createRadialGradient(lanternWorldX, lanternWorldY, 6, lanternWorldX, lanternWorldY, glowRadius);
     const lanternAlpha = 0.22 + capturedCount * 0.08;
     grad.addColorStop(0, `rgba(92, 225, 230, ${lanternAlpha})`);
     grad.addColorStop(0.55, `rgba(110, 140, 255, ${lanternAlpha * 0.45})`);
     grad.addColorStop(1, "rgba(92, 225, 230, 0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(lanternX, lanternY, glowRadius, 0, Math.PI * 2);
+    ctx.arc(lanternWorldX, lanternWorldY, glowRadius, 0, Math.PI * 2);
     ctx.fill();
 
     // 無敵点滅 or ダッシュ半透明
@@ -590,6 +708,11 @@ window.Shinigami.Renderer = (function () {
     }
 
     const floatY = Math.sin(state.elapsed * 5 + r.animPhase * 0.3) * 2.5;
+
+    // 死神本体を拡大描画
+    ctx.save();
+    ctx.translate(0, CHAR_OFFSET_Y);
+    ctx.scale(CHAR_SCALE, CHAR_SCALE);
 
     // 影
     ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -623,9 +746,10 @@ window.Shinigami.Renderer = (function () {
 
     // ランタン本体
     ctx.fillStyle = "#2b324a";
-    ctx.fillRect(lanternX - 4, lanternY - 6 + floatY, 8, 11);
+    ctx.fillRect(lanternSide - 4, -6 + floatY, 8, 11);
     ctx.fillStyle = capturedCount > 0 ? "#7cf7ff" : "#ffd875";
-    ctx.fillRect(lanternX - 2.5, lanternY - 4 + floatY, 5, 7);
+    ctx.fillRect(lanternSide - 2.5, -4 + floatY, 5, 7);
+    ctx.restore();
 
     // 向いている方向の小さなインジケーター
     const fx = Math.abs(r.dirX) >= Math.abs(r.dirY) ? (r.dirX >= 0 ? 1 : -1) : 0;
@@ -633,11 +757,11 @@ window.Shinigami.Renderer = (function () {
     const fAng = Math.atan2(fy, fx);
     ctx.save();
     ctx.rotate(fAng);
-    ctx.fillStyle = "rgba(92, 225, 230, 0.78)";
+    ctx.fillStyle = "rgba(92, 225, 230, 0.82)";
     ctx.beginPath();
-    ctx.moveTo(24, 0);
-    ctx.lineTo(17, -4.5);
-    ctx.lineTo(17, 4.5);
+    ctx.moveTo(38, 0);
+    ctx.lineTo(30, -5);
+    ctx.lineTo(30, 5);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -645,10 +769,10 @@ window.Shinigami.Renderer = (function () {
     // ダッシュクールダウン小バー
     if (r.dashCooldown > 0) {
       const ratio = 1 - r.dashCooldown / C.REAPER_DASH_COOLDOWN;
-      ctx.fillStyle = "rgba(0,0,0,0.6)";
-      ctx.fillRect(-14, 18, 28, 3);
+      ctx.fillStyle = "rgba(0,0,0,0.65)";
+      ctx.fillRect(-18, 32, 36, 3.5);
       ctx.fillStyle = "#5ce1e6";
-      ctx.fillRect(-14, 18, 28 * ratio, 3);
+      ctx.fillRect(-18, 32, 36 * ratio, 3.5);
     }
 
     ctx.restore();
@@ -658,8 +782,8 @@ window.Shinigami.Renderer = (function () {
     ctx.save();
     ctx.clearRect(0, 0, C.CANVAS_W, C.CANVAS_H);
 
-    // 画面シェイク
-    if (state.shakeTimer > 0) {
+    // 画面シェイク（死神操作時）
+    if (state.shakeTimer > 0 && state.playerSide !== "spy") {
       const mag = 6 * (state.shakeTimer / 0.3);
       ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
     }
@@ -708,8 +832,8 @@ window.Shinigami.Renderer = (function () {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, C.CANVAS_W, C.CANVAS_H);
 
-    // 別室で気絶中のスパイがいる場合、方向ガイドを画面端に表示
-    if (!state.transition && state.mode === "playing") {
+    // 別室で気絶中のスパイがいる場合、方向ガイドを画面端に表示（死神プレイ時）
+    if (!state.transition && state.mode === "playing" && state.playerSide !== "spy") {
       const r = state.reaper;
       const pulse = 0.65 + 0.35 * Math.sin(state.elapsed * 9);
       for (const spy of state.spies) {
@@ -738,6 +862,46 @@ window.Shinigami.Renderer = (function () {
       }
     }
 
+    drawScreenHudChip(
+      ctx,
+      state.playerSide === "reaper" ? "🏮 死神 [YOU]" : "🏮 死神 [CPU]",
+      MapUtil.getRoom(state.rooms, state.reaper.rx, state.reaper.ry).name,
+      `♥${Math.max(0, state.reaper.hp)}  ⚙${state.reaper.trapAmmo}`,
+      state.playerSide === "reaper" ? "#5ce1e6" : "#8e9abf"
+    );
+
+    ctx.restore();
+  }
+
+  function drawScreenHudChip(ctx, leftTag, roomName, rightStat, accentColor) {
+    ctx.save();
+    ctx.fillStyle = "rgba(8, 10, 18, 0.72)";
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 1;
+
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 200, 26, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillStyle = accentColor;
+    ctx.fillText(leftTag, 18, 27);
+
+    ctx.fillStyle = "#e8ecff";
+    ctx.textAlign = "right";
+    ctx.fillText(roomName, 202, 27);
+
+    ctx.beginPath();
+    ctx.roundRect(C.CANVAS_W - 122, 10, 112, 26, 7);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.18)";
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffe89e";
+    ctx.fillText(rightStat, C.CANVAS_W - 66, 27);
     ctx.restore();
   }
 
@@ -751,6 +915,11 @@ window.Shinigami.Renderer = (function () {
   function renderSpyView(ctx, state) {
     ctx.save();
     ctx.clearRect(0, 0, C.CANVAS_W, C.CANVAS_H);
+
+    if (state.shakeTimer > 0 && state.playerSide === "spy") {
+      const mag = 6 * (state.shakeTimer / 0.3);
+      ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+    }
 
     const activeSpy = getActiveSpy(state);
 
@@ -820,6 +989,19 @@ window.Shinigami.Renderer = (function () {
         ctx.fillText("まもなく玄関ホールから潜入…", C.CANVAS_W / 2, C.CANVAS_H / 2 + 12);
       }
     }
+
+    const spyRoomObj = activeSpy
+      ? MapUtil.getRoom(state.rooms, activeSpy.rx, activeSpy.ry)
+      : MapUtil.getRoom(state.rooms, 1, 2);
+    const spyLabel = activeSpy ? activeSpy.name.replace("AGENT ", "") : "待機";
+    const aliveCount = state.spies.filter((s) => s.state !== "captured").length;
+    drawScreenHudChip(
+      ctx,
+      state.playerSide === "spy" ? `🕵️ ${spyLabel} [YOU]` : `🕵️ ${spyLabel} [CPU]`,
+      spyRoomObj ? spyRoomObj.name : "",
+      `📁${state.intelStolen}/${C.INTEL_LOSS_LIMIT}  🕵️${aliveCount}`,
+      state.playerSide === "spy" ? "#ff5c77" : "#8e9abf"
+    );
 
     ctx.restore();
   }

@@ -30,27 +30,9 @@ window.Shinigami.Traps = (function () {
     const frontCol = curCol + face.dx;
     const frontRow = curRow + face.dy;
 
-    // 1. 向いている目の前がドア／未盗難機密箱ならそこに設置（上に入れないマスのため）
+    // 1. 向いている目の前が未盗難機密箱ならそこに家具罠を設置（上に入れないマスのため）
     if (frontCol >= 0 && frontCol < C.ROOM_COLS && frontRow >= 0 && frontRow < C.ROOM_ROWS) {
       const frontTile = room.tiles[frontRow][frontCol];
-
-      if (frontTile === T.DOOR) {
-        const door = room.doors.find((d) => d.col === frontCol && d.row === frontRow);
-        if (door) {
-          const exists = roomTraps.some((t) => t.type === "door" && t.doorDir === door.dir);
-          return {
-            type: "door",
-            label: C.TRAP_TYPES.DOOR.name,
-            x: door.x,
-            y: door.y,
-            col: frontCol,
-            row: frontRow,
-            doorDir: door.dir,
-            valid: !exists && roomTraps.length < C.MAX_TRAPS_PER_ROOM,
-            reason: exists ? "設置済み" : roomTraps.length >= C.MAX_TRAPS_PER_ROOM ? "この部屋の罠上限" : null,
-          };
-        }
-      }
 
       if (frontTile === T.INTEL) {
         const intel = room.intels.find((i) => i.col === frontCol && i.row === frontRow);
@@ -116,7 +98,6 @@ window.Shinigami.Traps = (function () {
       y: target.y,
       col: target.col,
       row: target.row,
-      doorDir: target.doorDir || null,
       intelId: target.intelId || null,
       armed: true,
       placedAt: state.elapsed,
@@ -127,8 +108,13 @@ window.Shinigami.Traps = (function () {
     state.stats.trapsPlaced += 1;
     Audio.playPlaceTrap();
     state.spawnBurst(trap.rx, trap.ry, trap.x, trap.y, "#b47cff", 10);
-    state.addFloatText(trap.rx, trap.ry, trap.x, trap.y - 16, target.label + " 設置!", "#d5b8ff");
-    state.setAlert("仕掛けた: " + target.label + "（残りパーツ " + r.trapAmmo + "）", "good");
+    if (state.playerSide === "spy") {
+      state.addFloatText(trap.rx, trap.ry, trap.x, trap.y - 16, "何かを仕掛けた…", "#d5b8ff");
+      state.setAlert("⚠️ 死神が屋敷のどこかで罠を仕掛けた気配がする…", "danger");
+    } else {
+      state.addFloatText(trap.rx, trap.ry, trap.x, trap.y - 16, target.label + " 設置!", "#d5b8ff");
+      state.setAlert("仕掛けた: " + target.label + "（残りパーツ " + r.trapAmmo + "）", "good");
+    }
     return true;
   }
 
@@ -137,9 +123,7 @@ window.Shinigami.Traps = (function () {
     trap.armed = false;
 
     const spec =
-      trap.type === "door"
-        ? C.TRAP_TYPES.DOOR
-        : trap.type === "furniture"
+      trap.type === "furniture"
         ? C.TRAP_TYPES.FURNITURE
         : C.TRAP_TYPES.FLOOR;
 
@@ -157,33 +141,29 @@ window.Shinigami.Traps = (function () {
     room.lastAlertKind = "trap";
 
     const sameRoom = spy.rx === state.reaper.rx && spy.ry === state.reaper.ry;
-    if (sameRoom) {
+    if (sameRoom || state.playerSide === "spy") {
       state.shakeTimer = 0.28;
     }
 
     Audio.playTrapHit(trap.type);
 
-    const boomColor = trap.type === "door" ? "#ff6b6b" : trap.type === "furniture" ? "#f7c948" : "#c792ff";
-    const word = trap.type === "door" ? "BOOM!!" : trap.type === "furniture" ? "SURPRISE!!" : "SNAPPED!!";
+    const boomColor = trap.type === "furniture" ? "#f7c948" : "#c792ff";
+    const word = trap.type === "furniture" ? "SURPRISE!!" : "SNAPPED!!";
     state.spawnBurst(spy.rx, spy.ry, spy.x, spy.y, boomColor, 22);
     state.addFloatText(spy.rx, spy.ry, spy.x, spy.y - 26, word, boomColor);
 
-    const locText = sameRoom ? "目の前で" : "【" + room.name + "】で";
-    state.setAlert(
-      "⚡ 罠命中！" + locText + " " + spy.name + " が「" + spec.name + "」で気絶！急いで魂を吸い取れ！",
-      "hot"
-    );
-  }
-
-  function checkDoorTrap(state, spy, rx, ry, dir) {
-    const trap = state.traps.find(
-      (t) => t.armed && t.type === "door" && t.rx === rx && t.ry === ry && t.doorDir === dir
-    );
-    if (trap) {
-      triggerTrap(state, trap, spy);
-      return true;
+    if (state.playerSide === "spy") {
+      state.setAlert(
+        "💥 罠命中！「" + spec.name + "」に引っかかり気絶した！死神に魂を吸われる前に復活を待て！",
+        "danger"
+      );
+    } else {
+      const locText = sameRoom ? "目の前で" : "【" + room.name + "】で";
+      state.setAlert(
+        "⚡ 罠命中！" + locText + " " + spy.name + " が「" + spec.name + "」で気絶！急いで魂を吸い取れ！",
+        "hot"
+      );
     }
-    return false;
   }
 
   function checkFurnitureTrap(state, spy, intel) {
@@ -203,8 +183,9 @@ window.Shinigami.Traps = (function () {
     );
     for (const trap of traps) {
       const d = dist(spy.x, spy.y, trap.x, trap.y);
-      // 慎重な解錠師(GOLD)は近くで気づいて解除を試みることがある
+      // 慎重な解錠師(GOLD)はAI操作時のみ自動で気づいて解除を試みる（プレイヤー操作時は手動解除）
       if (
+        state.playerSide !== "spy" &&
         spy.canDisarmFloor &&
         !trap.checkedByGold &&
         d < 78 &&
@@ -232,7 +213,6 @@ window.Shinigami.Traps = (function () {
     findPlacementTarget,
     placeTrap,
     triggerTrap,
-    checkDoorTrap,
     checkFurnitureTrap,
     checkFloorTraps,
   };
